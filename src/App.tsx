@@ -4,13 +4,14 @@
  */
 
 import { GoogleGenAI } from "@google/genai";
-import { FileAudio, Settings2, Upload, FileMusic, CheckCircle2, Trash2 } from "lucide-react";
+import { FileAudio, Settings2, Upload, FileMusic, CheckCircle2, Trash2, Edit2, X, Save } from "lucide-react";
 import { useState, useRef, ChangeEvent, useEffect } from "react";
 
 const TEMPLATE_PROMPTS: Record<string, string> = {
   transcript: "Por favor, transcribe este archivo de audio con la mayor precisión posible. No agregues nada más, solo la transcripción literal del audio.",
-  executive: "Actúa como un analista ejecutivo. Analiza este audio y proporciona un resumen estructurado: 1) Puntos principales (en viñetas), 2) Decisiones tomadas, y 3) Lista de tareas (Action Items) a realizar. Sé muy conciso, profesional y con buena estructura.",
-  journal: "Actúa como un psicólogo y amigo cercano. Resumen la idea principal de esta nota de voz y redacta una entrada de diario reflexiva basada en ella, extrayendo las emociones clave y los temas abordados de forma cálida y empática."
+  technical: "Actúa como un entrenador experto de pádel. Analiza este audio de mi clase o partido y proporciona un resumen estructurado enfocado en: 1) Golpes trabajados (derecha, revés, voleas, bandeja, víbora, remate), 2) Posicionamiento en pista y táctica, y 3) Correcciones técnicas clave. Usa un tono motivador pero exigente.",
+  action_plan: "Actúa como un coach de pádel de alto rendimiento. Escucha este audio y extrae una lista clara y accionable de: 1) Los 3 principales errores a corregir (puntos débiles), 2) Ejercicios o 'deberes' para enfocar en el próximo peloteo o partido.",
+  mental: "Actúa como un psicólogo deportivo de pádel. Resume este audio destacando las sensaciones en pista, el nivel de confianza, la frustración, la compenetración con el compañero y el estado mental general."
 };
 
 interface CustomTemplate {
@@ -21,7 +22,7 @@ interface CustomTemplate {
 
 export default function App() {
   const [file, setFile] = useState<File | null>(null);
-  const [template, setTemplate] = useState("transcript");
+  const [template, setTemplate] = useState("technical");
   const [customTemplates, setCustomTemplates] = useState<CustomTemplate[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
@@ -29,6 +30,10 @@ export default function App() {
   const [customPrompt, setCustomPrompt] = useState("");
   const [newTemplateName, setNewTemplateName] = useState("");
   const [isSavingTemplate, setIsSavingTemplate] = useState(false);
+  const [isError, setIsError] = useState(false);
+  const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
+  const [editPromptText, setEditPromptText] = useState("");
+  const [editNameText, setEditNameText] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -45,7 +50,28 @@ export default function App() {
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      setFile(e.target.files[0]);
+      const selectedFile = e.target.files[0];
+      
+      const MAX_SIZE_MB = 20;
+      if (selectedFile.size > MAX_SIZE_MB * 1024 * 1024) {
+        setIsError(true);
+        setStatusMessage(`Error: El archivo excede el límite de ${MAX_SIZE_MB}MB.`);
+        setFile(null);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+        return;
+      }
+      
+      const isAudio = selectedFile.type.startsWith('audio/') || /\.(mp3|wav|m4a|mp4)$/i.test(selectedFile.name);
+      if (!isAudio) {
+        setIsError(true);
+        setStatusMessage("Error: Por favor, sube solo archivos de audio (.mp3, .wav, .m4a).");
+        setFile(null);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+        return;
+      }
+
+      setFile(selectedFile);
+      setIsError(false);
       setStatusMessage("");
       setResult(null); // Limpiar resultado anterior
     }
@@ -75,13 +101,30 @@ export default function App() {
     setCustomTemplates(updatedTemplates);
     localStorage.setItem('voiceNoteCustomTemplates', JSON.stringify(updatedTemplates));
     if (template === id) {
-      setTemplate("transcript");
+      setTemplate("technical");
     }
   };
 
-  const handleProcess = async () => {
-    if (!file) return;
+  const handleSaveEdit = (id: string) => {
+    if (!editNameText.trim() || !editPromptText.trim()) return;
     
+    const updatedTemplates = customTemplates.map(t => 
+      t.id === id ? { ...t, name: editNameText.trim(), prompt: editPromptText.trim() } : t
+    );
+    
+    setCustomTemplates(updatedTemplates);
+    localStorage.setItem('voiceNoteCustomTemplates', JSON.stringify(updatedTemplates));
+    setEditingTemplateId(null);
+  };
+
+  const handleProcess = async () => {
+    if (!file) {
+      setIsError(true);
+      setStatusMessage("Por favor, selecciona un archivo primero.");
+      return;
+    }
+    
+    setIsError(false);
     setIsProcessing(true);
     setStatusMessage("Procesando tu audio con la IA de Gemini...");
     setResult(null);
@@ -111,7 +154,7 @@ export default function App() {
         if (savedTemplate) {
           promptText = savedTemplate.prompt;
         } else {
-          promptText = TEMPLATE_PROMPTS.transcript;
+          promptText = TEMPLATE_PROMPTS.technical;
         }
       }
 
@@ -143,6 +186,7 @@ export default function App() {
 
     } catch (error) {
       console.error("Error al procesar el audio:", error);
+      setIsError(true);
       setStatusMessage("Ocurrió un error. Verifica que el archivo sea menor a 20MB o intenta de nuevo.");
     } finally {
       setIsProcessing(false);
@@ -164,8 +208,8 @@ export default function App() {
       {/* Main Content */}
       <main className="flex-1 flex flex-col items-center pt-10 sm:pt-20 px-4 sm:px-12 w-full mx-auto">
         <div className="w-full max-w-xl text-center space-y-4 mb-10">
-          <h2 className="text-4xl font-extrabold tracking-tight text-gray-900">Sube tu nota de voz</h2>
-          <p className="text-lg text-gray-500">Yo me encargaré de escuchar, transcribir y estructurar la información.</p>
+          <h2 className="text-4xl font-extrabold tracking-tight text-gray-900">Analiza tu Juego de Pádel</h2>
+          <p className="text-lg text-gray-500">Graba un audio tras tu clase o partido. Extraeré tus puntos de mejora, técnica y estado mental.</p>
         </div>
 
         <div className="w-full max-w-md bg-white border border-gray-200 rounded-3xl p-8 shadow-[0_8px_30px_rgb(0,0,0,0.04)] space-y-6">
@@ -219,9 +263,10 @@ export default function App() {
                 onChange={(e) => setTemplate(e.target.value)}
                 className="w-full appearance-none bg-white border border-gray-200 text-gray-700 py-4 px-5 pr-8 rounded-xl leading-tight focus:outline-none focus:border-black text-sm cursor-pointer transition-colors"
               >
+                <option value="technical">🎾 Resumen Técnico (Golpes y Táctica)</option>
+                <option value="action_plan">🎯 Puntos de Mejora y Tareas</option>
+                <option value="mental">🧠 Diario de Sensaciones (Psicología)</option>
                 <option value="transcript">📝 Solo Transcripción</option>
-                <option value="executive">👔 Resumen Ejecutivo (Viñetas y Tareas)</option>
-                <option value="journal">📖 Diario Personal</option>
                 
                 {customTemplates.length > 0 && (
                   <optgroup label="── Plantillas Guardadas ──">
@@ -246,7 +291,7 @@ export default function App() {
                 <textarea
                   value={customPrompt}
                   onChange={(e) => setCustomPrompt(e.target.value)}
-                  placeholder="Ej. Traduce este audio al inglés, resume la idea principal y luego dame 3 tweets listos para publicar..."
+                  placeholder="Ej. Resume mis errores con la bandeja hoy y dame 3 consejos mecánicos para que no se me quede en la red..."
                   className="w-full bg-white border border-gray-200 text-gray-700 p-4 rounded-xl focus:outline-none focus:border-black text-sm resize-none h-28 transition-colors"
                 />
                 
@@ -296,16 +341,67 @@ export default function App() {
             {/* Show Selected Saved Template Details */}
             {customTemplates.find(t => t.id === template) && (
               <div className="mt-3 p-4 bg-gray-50 border border-gray-200 rounded-xl relative group animate-in fade-in slide-in-from-top-2">
-                <p className="text-xs text-gray-500 mb-1.5 font-bold uppercase tracking-widest">Instrucciones de la plantilla:</p>
-                <p className="text-sm text-gray-700 italic">"{customTemplates.find(t => t.id === template)?.prompt}"</p>
-                
-                <button 
-                  onClick={() => handleDeleteTemplate(template)}
-                  className="absolute top-2 right-2 p-1.5 bg-white border border-gray-200 rounded-lg text-red-500 hover:bg-red-50 opacity-0 group-hover:opacity-100 transition-all shadow-sm"
-                  title="Eliminar plantilla"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {editingTemplateId === template ? (
+                  <div className="space-y-3">
+                    <input 
+                      type="text" 
+                      value={editNameText} 
+                      onChange={(e) => setEditNameText(e.target.value)}
+                      className="w-full bg-white border border-gray-300 text-gray-800 py-2 px-3 rounded-lg text-sm font-bold focus:outline-none focus:border-black transition-colors"
+                      placeholder="Nombre de la plantilla"
+                    />
+                    <textarea 
+                      value={editPromptText} 
+                      onChange={(e) => setEditPromptText(e.target.value)}
+                      className="w-full bg-white border border-gray-300 text-gray-700 p-3 rounded-lg text-sm resize-none h-24 focus:outline-none focus:border-black transition-colors"
+                      placeholder="Instrucciones de la plantilla..."
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button 
+                        onClick={() => setEditingTemplateId(null)}
+                        className="px-3 py-1.5 bg-gray-200 text-gray-700 text-xs font-bold rounded-lg hover:bg-gray-300 transition-colors flex items-center gap-1"
+                      >
+                        <X className="w-3.5 h-3.5" /> Cancelar
+                      </button>
+                      <button 
+                        onClick={() => handleSaveEdit(template)}
+                        disabled={!editNameText.trim() || !editPromptText.trim()}
+                        className="px-3 py-1.5 bg-black text-white text-xs font-bold rounded-lg disabled:opacity-50 hover:bg-gray-800 transition-colors flex items-center gap-1"
+                      >
+                        <Save className="w-3.5 h-3.5" /> Guardar
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <p className="text-xs text-gray-500 mb-1.5 font-bold uppercase tracking-widest">Instrucciones de la plantilla:</p>
+                    <p className="text-sm text-gray-700 italic">"{customTemplates.find(t => t.id === template)?.prompt}"</p>
+                    
+                    <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-all">
+                      <button 
+                        onClick={() => {
+                          const t = customTemplates.find(t => t.id === template);
+                          if (t) {
+                            setEditNameText(t.name);
+                            setEditPromptText(t.prompt);
+                            setEditingTemplateId(t.id);
+                          }
+                        }}
+                        className="p-1.5 bg-white border border-gray-200 rounded-lg text-gray-600 hover:bg-gray-50 hover:text-black shadow-sm transition-colors"
+                        title="Editar plantilla"
+                      >
+                        <Edit2 className="w-4 h-4" />
+                      </button>
+                      <button 
+                        onClick={() => handleDeleteTemplate(template)}
+                        className="p-1.5 bg-white border border-gray-200 rounded-lg text-red-500 hover:bg-red-50 hover:text-red-600 shadow-sm transition-colors"
+                        title="Eliminar plantilla"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -327,7 +423,7 @@ export default function App() {
             </button>
             
             {statusMessage && (
-              <p className={`text-sm text-center font-medium ${result ? 'text-green-600' : 'text-gray-500 animate-pulse'}`}>
+              <p className={`text-sm text-center font-medium ${isError ? 'text-red-600' : (result ? 'text-green-600' : 'text-gray-500 animate-pulse')}`}>
                 {statusMessage}
               </p>
             )}
