@@ -1,0 +1,6 @@
+{
+  "name": "VoiceNote AI",
+  "description": "Una aplicación web para subir notas de voz, transcribirlas y procesarlas con la IA de Gemini utilizando múltiples plantillas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
