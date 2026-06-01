@@ -199,7 +199,7 @@ export default function App() {
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       const selectedFile = e.dataTransfer.files[0];
       
-      const MAX_SIZE_MB = 20;
+      const MAX_SIZE_MB = 50;
       if (selectedFile.size > MAX_SIZE_MB * 1024 * 1024) {
         setIsError(true);
         setStatusMessage(`Error: El archivo excede el límite de ${MAX_SIZE_MB}MB.`);
@@ -238,7 +238,7 @@ export default function App() {
     if (e.target.files && e.target.files.length > 0) {
       const selectedFile = e.target.files[0];
       
-      const MAX_SIZE_MB = 20;
+      const MAX_SIZE_MB = 50;
       if (selectedFile.size > MAX_SIZE_MB * 1024 * 1024) {
         setIsError(true);
         setStatusMessage(`Error: El archivo excede el límite de ${MAX_SIZE_MB}MB.`);
@@ -438,7 +438,7 @@ export default function App() {
                 ) : (
                   <>
                     <p className="text-sm font-extrabold text-padel-dark">Haz clic o arrastra tu audio aquí</p>
-                    <p className="text-xs font-semibold text-gray-400 mt-1">MP3, M4A o WAV (máx. 20MB)</p>
+                    <p className="text-xs font-semibold text-gray-400 mt-1">MP3, M4A o WAV (máx. 50MB)</p>
                   </>
                 )}
               </div>
