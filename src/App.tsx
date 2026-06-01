@@ -4,20 +4,154 @@
  */
 
 import { GoogleGenAI } from "@google/genai";
-import { FileAudio, Settings2, Upload, FileMusic, CheckCircle2, Trash2, Edit2, X, Save } from "lucide-react";
-import { useState, useRef, ChangeEvent, useEffect } from "react";
+import { FileAudio, Settings2, Upload, FileMusic, CheckCircle2, Trash2, Edit2, X, Save, Copy, Check, Brain, Target, FileText, Sparkles, Plus } from "lucide-react";
+import { useState, useRef, ChangeEvent, MouseEvent, useEffect, ReactNode, DragEvent } from "react";
 
 const TEMPLATE_PROMPTS: Record<string, string> = {
   transcript: "Por favor, transcribe este archivo de audio con la mayor precisión posible. No agregues nada más, solo la transcripción literal del audio.",
   technical: "Actúa como un entrenador experto de pádel. Analiza este audio de mi clase o partido y proporciona un resumen estructurado enfocado en: 1) Golpes trabajados (derecha, revés, voleas, bandeja, víbora, remate), 2) Posicionamiento en pista y táctica, y 3) Correcciones técnicas clave. Usa un tono motivador pero exigente.",
   action_plan: "Actúa como un coach de pádel de alto rendimiento. Escucha este audio y extrae una lista clara y accionable de: 1) Los 3 principales errores a corregir (puntos débiles), 2) Ejercicios o 'deberes' para enfocar en el próximo peloteo o partido.",
-  mental: "Actúa como un psicólogo deportivo de pádel. Resume este audio destacando las sensaciones en pista, el nivel de confianza, la frustración, la compenetración con el compañero y el estado mental general."
+  mental: "Actúa como un psicólogo deportivo de pádel. Resume este audio destacando las sensaciones en pista, el nivel de confianza, la frustración, la compenetración con el compañero y el estado mental general.",
+  individual: `Actúa como un entrenador de pádel de alto rendimiento analizando una clase individual. Escucha el audio y genera el siguiente informe estructurado:
+
+**FICHA DE SESIÓN**
+Extrae del audio: Fecha | Nombre del alumno | Nivel/Grupo | Objetivo principal de la sesión.
+
+**BLOQUE 1 — Foco Técnico del Día**
+- ¿Qué se ha trabajado?: Describe el gesto o situación técnica principal de la sesión.
+- Concepto clave más repetido: La frase o corrección en la que el entrenador más ha insistido (cítala literalmente si aparece en el audio).
+
+**BLOQUE 2 — Embudo de Correcciones**
+- Error crítico de la sesión: El fallo que ha bloqueado el juego o se ha corregido más de 5 veces.
+- Errores secundarios: Detalles de posición, empuñadura o pies mencionados.
+
+**BLOQUE 3 — Línea de Tiempo y Evolución**
+- Fase Inicial (ejercicio estático/carro): Cómo ha asimilado el gesto técnico al principio.
+- Fase Final (juego real/puntos): ¿Ha aplicado la corrección bajo presión en los últimos minutos? Analiza los comentarios del tramo final del audio.
+
+**BLOQUE 4 — Conclusiones para el Alumno**
+- Nota positiva: Aspecto que ya domina o ha mejorado claramente en esta sesión.
+- Tarea para casa: Qué debe automatizar mentalmente antes de la próxima clase.`,
+
+  grupal: `Actúa como un entrenador de pádel analizando una clase grupal o en pareja. Sigue estas fases de análisis:
+
+FASE 1 — EXTRACCIÓN: Identifica todos los nombres de alumnos mencionados por el entrenador en el audio.
+FASE 2 — MAPEO: Para cada nombre, agrupa cronológicamente todas las frases de feedback correctivo y de refuerzo dirigidas a ese alumno.
+FASE 3 — SÍNTESIS: Genera el informe completo con la siguiente estructura:
+
+**FICHA DE SESIÓN**
+Extrae del audio: Fecha | Lista de alumnos detectados | Objetivo táctico de la pareja/grupo.
+
+**SECCIÓN TÁCTICA GRUPAL**
+- Sincronización de la pareja/grupo: Análisis de la cobertura de espacios (¿Suben juntos a la red? ¿Dejan libre el centro? ¿Quién canta las bolas?).
+- Dinámica de comunicación: ¿Se comunican antes del saque o durante el punto?
+
+**PERFILES INDIVIDUALES DE RENDIMIENTO**
+(Repite este bloque para cada jugador identificado en el audio)
+
+[Nombre del Jugador]
+- Correcciones técnicas específicas: Extractos literales del audio dirigidos a este alumno.
+- Punto de mejora prioritario: El error técnico en el que debe enfocarse individualmente.
+- Actitud y gestión del error: Nivel de autoexigencia percibido (frustración vs. foco en la siguiente bola).
+- Su mejor momento de la clase: Frase de felicitación personalizada detectada en el audio.`,
 };
 
 interface CustomTemplate {
   id: string;
   name: string;
   prompt: string;
+}
+
+const PRESETS = [
+  { id: "technical", name: "Resumen Técnico", desc: "Golpes, táctica y técnica", icon: Settings2, emoji: "🎾" },
+  { id: "action_plan", name: "Puntos de Mejora", desc: "Errores y deberes prácticos", icon: Target, emoji: "🎯" },
+  { id: "mental", name: "Diario Mental", desc: "Sensaciones y psicología", icon: Brain, emoji: "🧠" },
+  { id: "transcript", name: "Solo Transcripción", desc: "Conversión literal del audio", icon: FileText, emoji: "📝" },
+  { id: "individual", name: "Clase Individual", desc: "Progresión dinámica y evolución", icon: Target, emoji: "👤" },
+  { id: "grupal", name: "Clase Grupal", desc: "Perfiles individuales por alumno", icon: Brain, emoji: "👥" },
+];
+
+interface MarkdownRendererProps {
+  content: string;
+}
+
+function MarkdownRenderer({ content }: MarkdownRendererProps) {
+  const lines = content.split('\n');
+  const elements: ReactNode[] = [];
+  
+  let currentList: ReactNode[] = [];
+  let listKey = 0;
+
+  const parseInline = (text: string): ReactNode[] => {
+    const parts = text.split(/(\*\*[^*]+\*\*)/g);
+    return parts.map((part, idx) => {
+      if (part.startsWith('**') && part.endsWith('**')) {
+        return <strong key={idx} className="font-extrabold text-black">{part.slice(2, -2)}</strong>;
+      }
+      return part;
+    });
+  };
+
+  const flushList = () => {
+    if (currentList.length > 0) {
+      elements.push(
+        <ul key={`list-${listKey++}`} className="list-disc pl-6 my-2.5 space-y-1.5 text-gray-700">
+          {currentList}
+        </ul>
+      );
+      currentList = [];
+    }
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    
+    // Check for headers
+    if (line.startsWith('### ')) {
+      flushList();
+      elements.push(
+        <h4 key={i} className="text-base sm:text-lg font-bold text-gray-900 mt-5 mb-2.5 flex items-center">
+          {parseInline(line.slice(4))}
+        </h4>
+      );
+    } else if (line.startsWith('## ')) {
+      flushList();
+      elements.push(
+        <h3 key={i} className="text-lg sm:text-xl font-bold text-gray-900 mt-6 mb-3.5 flex items-center">
+          {parseInline(line.slice(3))}
+        </h3>
+      );
+    } else if (line.startsWith('# ')) {
+      flushList();
+      elements.push(
+        <h2 key={i} className="text-xl sm:text-2xl font-extrabold text-gray-900 mt-7 mb-4 flex items-center">
+          {parseInline(line.slice(2))}
+        </h2>
+      );
+    } else if (line.startsWith('- ') || line.startsWith('* ')) {
+      const contentText = line.slice(2);
+      currentList.push(
+        <li key={`li-${i}`} className="text-gray-700 leading-relaxed text-sm sm:text-base">
+          {parseInline(contentText)}
+        </li>
+      );
+    } else {
+      flushList();
+      if (line.trim() === '') {
+        elements.push(<div key={i} className="h-2" />);
+      } else {
+        elements.push(
+          <p key={i} className="text-gray-700 my-2 leading-relaxed text-sm sm:text-base">
+            {parseInline(line)}
+          </p>
+        );
+      }
+    }
+  }
+  
+  flushList();
+
+  return <div className="space-y-1">{elements}</div>;
 }
 
 export default function App() {
@@ -34,7 +168,59 @@ export default function App() {
   const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
   const [editPromptText, setEditPromptText] = useState("");
   const [editNameText, setEditNameText] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleCopy = async () => {
+    if (!result) return;
+    try {
+      await navigator.clipboard.writeText(result);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      console.error("Error al copiar al portapapeles:", err);
+    }
+  };
+
+  const handleDragOver = (e: DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = () => {
+    setIsDragging(false);
+  };
+
+  const handleDrop = (e: DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      const selectedFile = e.dataTransfer.files[0];
+      
+      const MAX_SIZE_MB = 20;
+      if (selectedFile.size > MAX_SIZE_MB * 1024 * 1024) {
+        setIsError(true);
+        setStatusMessage(`Error: El archivo excede el límite de ${MAX_SIZE_MB}MB.`);
+        setFile(null);
+        return;
+      }
+      
+      const isAudio = selectedFile.type.startsWith('audio/') || /\.(mp3|wav|m4a|mp4)$/i.test(selectedFile.name);
+      if (!isAudio) {
+        setIsError(true);
+        setStatusMessage("Error: Por favor, sube solo archivos de audio (.mp3, .wav, .m4a).");
+        setFile(null);
+        return;
+      }
+
+      setFile(selectedFile);
+      setIsError(false);
+      setStatusMessage("");
+      setResult(null);
+    }
+  };
 
   useEffect(() => {
     // Cargar plantillas al iniciar
@@ -185,263 +371,202 @@ export default function App() {
       setStatusMessage("¡Informe generado con éxito!");
 
     } catch (error) {
-      console.error("Error al procesar el audio:", error);
       setIsError(true);
-      setStatusMessage("Ocurrió un error. Verifica que el archivo sea menor a 20MB o intenta de nuevo.");
+      setStatusMessage("Ocurrió un error. Verifica el archivo o intenta de nuevo.");
     } finally {
       setIsProcessing(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] flex flex-col font-sans text-gray-900 overflow-hidden">
-      {/* Header */}
-      <nav className="w-full py-8 px-6 sm:px-12 flex justify-between items-center">
-        <div className="flex items-center space-x-2">
-          <div className="w-8 h-8 bg-black rounded-lg flex items-center justify-center">
-            <FileAudio className="w-4 h-4 text-white" />
+    <div className="min-h-screen flex flex-col font-sans text-gray-900 overflow-x-hidden">
+      <nav className="w-full py-5 px-6 sm:px-12 flex justify-between items-center border-b border-gray-100 bg-white/70 backdrop-blur-md sticky top-0 z-50">
+        <div className="flex items-center space-x-3">
+          <div className="w-10 h-10 bg-padel-dark rounded-xl flex items-center justify-center shadow-lg shadow-gray-900/10">
+            <FileAudio className="w-5 h-5 text-padel-volt" />
           </div>
-          <h1 className="text-xl font-bold tracking-tight uppercase">VoiceNote AI</h1>
+          <div>
+            <h1 className="text-lg font-black tracking-tight text-padel-dark leading-none">VOICENOTE AI</h1>
+            <span className="text-[10px] font-bold text-gray-400 tracking-widest uppercase">Padel Edition</span>
+          </div>
+        </div>
+        <div className="flex items-center space-x-2">
+          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-padel-volt-light text-padel-volt-hover border border-padel-volt/20 shadow-sm animate-pulse">
+            <Sparkles className="w-3.5 h-3.5 mr-1" />
+            IA Coach Pro
+          </span>
         </div>
       </nav>
 
-      {/* Main Content */}
-      <main className="flex-1 flex flex-col items-center pt-10 sm:pt-20 px-4 sm:px-12 w-full mx-auto">
-        <div className="w-full max-w-xl text-center space-y-4 mb-10">
-          <h2 className="text-4xl font-extrabold tracking-tight text-gray-900">Analiza tu Juego de Pádel</h2>
-          <p className="text-lg text-gray-500">Graba un audio tras tu clase o partido. Extraeré tus puntos de mejora, técnica y estado mental.</p>
+      <main className="flex-1 flex flex-col items-center pt-10 sm:pt-16 px-4 sm:px-12 w-full mx-auto pb-10">
+        <div className="w-full max-w-2xl text-center space-y-4 mb-10 animate-in fade-in duration-700">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-padel-volt-light/50 text-padel-volt-hover text-xs font-bold mb-1 shadow-sm">
+            <span className="w-2.5 h-2.5 rounded-full bg-padel-volt animate-ping" />
+            Análisis de rendimiento acústico de juego
+          </div>
+          <h2 className="text-4xl sm:text-5xl font-black tracking-tight text-padel-dark uppercase">
+            Analiza tu Juego <br className="hidden sm:inline" />
+            <span className="bg-gradient-to-r from-padel-dark via-gray-700 to-padel-volt-hover bg-clip-text text-transparent">de Pádel con IA</span>
+          </h2>
+          <p className="text-sm sm:text-base text-gray-500 max-w-md mx-auto leading-relaxed font-medium">
+            Sube el audio con tus reflexiones después de la pista. Generaremos un informe estructurado de técnica, errores y mentalidad.
+          </p>
         </div>
 
-        <div className="w-full max-w-md bg-white border border-gray-200 rounded-3xl p-8 shadow-[0_8px_30px_rgb(0,0,0,0.04)] space-y-6">
-          
-          {/* Upload Area */}
-          <div className="relative group">
-            <input 
-              type="file" 
-              ref={fileInputRef} 
-              className="hidden" 
-              accept=".mp3,.wav,.m4a" 
-              onChange={handleFileChange} 
-            />
+        <div className="w-full max-w-xl bg-white border border-gray-200/80 rounded-3xl p-6 sm:p-8 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.06)] space-y-8 backdrop-blur-xl bg-white/95">
+          <div 
+            className="relative group focus-within:ring-2 focus-within:ring-padel-volt focus-within:ring-offset-2 rounded-2xl outline-none"
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+          >
+            <input type="file" ref={fileInputRef} className="hidden" accept=".mp3,.wav,.m4a" onChange={handleFileChange} />
             <div 
               onClick={() => fileInputRef.current?.click()}
-              className={`w-full h-48 border-2 border-dashed rounded-2xl flex flex-col items-center justify-center space-y-3 cursor-pointer transition-colors duration-300 ${file ? 'border-black bg-gray-50' : 'border-gray-200 bg-gray-50 hover:border-black'}`}
+              tabIndex={0}
+              className={`w-full h-44 border-2 border-dashed rounded-2xl flex flex-col items-center justify-center space-y-3 cursor-pointer transition-all duration-300 outline-none ${file ? 'border-padel-dark bg-gray-50/50 shadow-sm' : isDragging ? 'border-padel-volt bg-padel-volt-light/30 scale-[1.01]' : 'border-gray-200 bg-gray-50/30 hover:border-padel-volt hover:bg-padel-volt-light/10'}`}
             >
-              <div className="w-12 h-12 bg-white rounded-full border border-gray-200 flex items-center justify-center shadow-sm">
-                {file ? (
-                  <FileMusic className="w-5 h-5 text-black" />
-                ) : (
-                  <Upload className="w-5 h-5 text-gray-400 group-hover:text-black transition-colors" />
-                )}
+              <div className={`w-12 h-12 bg-white rounded-full border flex items-center justify-center shadow-sm ${file ? 'border-padel-dark text-padel-dark' : 'border-gray-200 text-gray-400'}`}>
+                {file ? <FileMusic className="w-5 h-5" /> : <Upload className="w-5 h-5" />}
               </div>
               <div className="text-center px-4">
                 {file ? (
                   <>
-                    <p className="text-sm font-medium text-black truncate w-full">{file.name}</p>
-                    <p className="text-xs text-gray-500 mt-1">{(file.size / 1024 / 1024).toFixed(2)} MB</p>
+                    <p className="text-sm font-extrabold text-padel-dark truncate max-w-[280px] mx-auto">{file.name}</p>
+                    <p className="text-xs font-bold text-gray-400 mt-1">{(file.size / 1024 / 1024).toFixed(2)} MB</p>
                   </>
                 ) : (
                   <>
-                    <p className="text-sm font-medium">Haz clic aquí para subir un audio</p>
-                    <p className="text-xs text-gray-400 mt-1">MP3, M4A, WAV (máx 20MB)</p>
+                    <p className="text-sm font-extrabold text-padel-dark">Haz clic o arrastra tu audio aquí</p>
+                    <p className="text-xs font-semibold text-gray-400 mt-1">MP3, M4A o WAV (máx. 20MB)</p>
                   </>
                 )}
               </div>
             </div>
           </div>
 
-          {/* Template Selection */}
-          <div className="space-y-2">
-            <label htmlFor="template" className="flex items-center gap-2 text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">
-              <Settings2 className="w-3 h-3" />
-              Plantilla de Procesamiento
+          <div className="space-y-4">
+            <label className="flex items-center gap-2 text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">
+              <Settings2 className="w-3.5 h-3.5" />
+              Selecciona tu Enfoque
             </label>
-            <div className="relative">
-              <select
-                id="template"
-                value={template}
-                onChange={(e) => setTemplate(e.target.value)}
-                className="w-full appearance-none bg-white border border-gray-200 text-gray-700 py-4 px-5 pr-8 rounded-xl leading-tight focus:outline-none focus:border-black text-sm cursor-pointer transition-colors"
-              >
-                <option value="technical">🎾 Resumen Técnico (Golpes y Táctica)</option>
-                <option value="action_plan">🎯 Puntos de Mejora y Tareas</option>
-                <option value="mental">🧠 Diario de Sensaciones (Psicología)</option>
-                <option value="transcript">📝 Solo Transcripción</option>
-                
-                {customTemplates.length > 0 && (
-                  <optgroup label="── Plantillas Guardadas ──">
-                    {customTemplates.map(t => (
-                      <option key={t.id} value={t.id}>💾 {t.name}</option>
-                    ))}
-                  </optgroup>
-                )}
-
-                <option value="custom">✏️ Crear Plantilla Personalizada</option>
-              </select>
-              <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-4 text-gray-400">
-                <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
-                  <path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/>
-                </svg>
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {PRESETS.map((preset) => (
+                <div
+                  key={preset.id}
+                  onClick={() => setTemplate(preset.id)}
+                  className={`p-4 border rounded-xl cursor-pointer transition-all ${template === preset.id ? "border-padel-dark bg-padel-dark text-white" : "border-gray-200 bg-white hover:bg-gray-50"}`}
+                >
+                  <p className="text-xl">{preset.emoji}</p>
+                  <p className="text-sm font-bold">{preset.name}</p>
+                </div>
+              ))}
+              {customTemplates.map((ct: CustomTemplate) => (
+                <div
+                  key={ct.id}
+                  className={`p-4 border rounded-xl cursor-pointer transition-all relative group ${template === ct.id ? "border-padel-dark bg-padel-dark text-white" : "border-gray-200 bg-white hover:bg-gray-50"}`}
+                >
+                  {editingTemplateId === ct.id ? (
+                    <div className="space-y-2" onClick={(e: MouseEvent) => e.stopPropagation()}>
+                      <input
+                        value={editNameText}
+                        onChange={(e: ChangeEvent<HTMLInputElement>) => setEditNameText(e.target.value)}
+                        className="w-full text-xs font-bold border border-gray-300 rounded-lg px-2 py-1 text-gray-800"
+                      />
+                      <textarea
+                        value={editPromptText}
+                        onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setEditPromptText(e.target.value)}
+                        className="w-full text-xs border border-gray-300 rounded-lg px-2 py-1 text-gray-700 h-16 resize-none"
+                      />
+                      <div className="flex gap-2">
+                        <button onClick={() => handleSaveEdit(ct.id)} className="flex items-center gap-1 text-xs font-bold text-green-600 hover:text-green-700">
+                          <Save className="w-3 h-3" /> Guardar
+                        </button>
+                        <button onClick={() => setEditingTemplateId(null)} className="flex items-center gap-1 text-xs font-bold text-gray-400 hover:text-gray-600">
+                          <X className="w-3 h-3" /> Cancelar
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div onClick={() => setTemplate(ct.id)}>
+                        <p className="text-xl">✨</p>
+                        <p className="text-sm font-bold truncate">{ct.name}</p>
+                      </div>
+                      <div className="absolute top-2 right-2 hidden group-hover:flex gap-1">
+                        <button
+                          onClick={(e: MouseEvent) => { e.stopPropagation(); setEditingTemplateId(ct.id); setEditNameText(ct.name); setEditPromptText(ct.prompt); }}
+                          className={`p-1 rounded-lg transition-colors ${template === ct.id ? "hover:bg-white/20 text-white" : "hover:bg-gray-100 text-gray-400"}`}
+                        >
+                          <Edit2 className="w-3 h-3" />
+                        </button>
+                        <button
+                          onClick={(e: MouseEvent) => { e.stopPropagation(); handleDeleteTemplate(ct.id); }}
+                          className={`p-1 rounded-lg transition-colors ${template === ct.id ? "hover:bg-white/20 text-white" : "hover:bg-gray-100 text-red-400"}`}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
             </div>
-            
-            {/* Custom Prompt Textarea */}
-            {template === "custom" && (
-              <div className="mt-3 space-y-3 animate-in fade-in slide-in-from-top-2 duration-300">
+
+            {isSavingTemplate ? (
+              <div className="mt-3 space-y-3 p-4 bg-gray-50/50 rounded-xl border border-gray-200/80">
+                <input
+                  value={newTemplateName}
+                  onChange={(e) => setNewTemplateName(e.target.value)}
+                  placeholder="Nombre de la plantilla..."
+                  className="w-full bg-white border border-gray-200 text-gray-800 p-3 rounded-xl text-sm font-bold"
+                />
                 <textarea
                   value={customPrompt}
                   onChange={(e) => setCustomPrompt(e.target.value)}
-                  placeholder="Ej. Resume mis errores con la bandeja hoy y dame 3 consejos mecánicos para que no se me quede en la red..."
-                  className="w-full bg-white border border-gray-200 text-gray-700 p-4 rounded-xl focus:outline-none focus:border-black text-sm resize-none h-28 transition-colors"
+                  placeholder="Instrucciones para la IA..."
+                  className="w-full bg-white border border-gray-200 text-gray-700 p-3 rounded-xl text-sm h-24 resize-none"
                 />
-                
-                {customPrompt.trim() && (
-                  <div className="bg-gray-50 border border-gray-200 p-3 rounded-xl">
-                    {!isSavingTemplate ? (
-                      <button 
-                        onClick={() => setIsSavingTemplate(true)}
-                        className="text-xs font-semibold text-gray-600 hover:text-black flex items-center gap-1.5 transition-colors"
-                      >
-                        <Settings2 className="w-3.5 h-3.5" />
-                        Guardar esta plantilla para el futuro
-                      </button>
-                    ) : (
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={newTemplateName}
-                          onChange={(e) => setNewTemplateName(e.target.value)}
-                          placeholder="Nombre (ej. Mis Tweets)"
-                          className="flex-1 bg-white border border-gray-200 text-gray-700 py-2 px-3 rounded-lg text-xs focus:outline-none focus:border-black transition-colors"
-                          autoFocus
-                        />
-                        <button 
-                          onClick={handleSaveTemplate}
-                          disabled={!newTemplateName.trim()}
-                          className="px-3 py-2 bg-black text-white text-xs font-bold rounded-lg disabled:opacity-50 transition-colors hover:bg-gray-800"
-                        >
-                          Guardar
-                        </button>
-                        <button 
-                          onClick={() => {
-                            setIsSavingTemplate(false);
-                            setNewTemplateName("");
-                          }}
-                          className="px-3 py-2 bg-gray-200 text-gray-700 text-xs font-bold rounded-lg hover:bg-gray-300 transition-colors"
-                        >
-                          Cancelar
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
+                <div className="flex gap-2">
+                  <button
+                    onClick={handleSaveTemplate}
+                    disabled={!newTemplateName.trim() || !customPrompt.trim()}
+                    className="flex items-center gap-1.5 px-4 py-2 bg-padel-dark text-white text-xs font-bold rounded-lg disabled:opacity-40"
+                  >
+                    <Save className="w-3.5 h-3.5" /> Guardar plantilla
+                  </button>
+                  <button
+                    onClick={() => { setIsSavingTemplate(false); setNewTemplateName(""); setCustomPrompt(""); }}
+                    className="flex items-center gap-1.5 px-4 py-2 border border-gray-200 text-gray-500 text-xs font-bold rounded-lg hover:bg-gray-50"
+                  >
+                    <X className="w-3.5 h-3.5" /> Cancelar
+                  </button>
+                </div>
               </div>
-            )}
-            
-            {/* Show Selected Saved Template Details */}
-            {customTemplates.find(t => t.id === template) && (
-              <div className="mt-3 p-4 bg-gray-50 border border-gray-200 rounded-xl relative group animate-in fade-in slide-in-from-top-2">
-                {editingTemplateId === template ? (
-                  <div className="space-y-3">
-                    <input 
-                      type="text" 
-                      value={editNameText} 
-                      onChange={(e) => setEditNameText(e.target.value)}
-                      className="w-full bg-white border border-gray-300 text-gray-800 py-2 px-3 rounded-lg text-sm font-bold focus:outline-none focus:border-black transition-colors"
-                      placeholder="Nombre de la plantilla"
-                    />
-                    <textarea 
-                      value={editPromptText} 
-                      onChange={(e) => setEditPromptText(e.target.value)}
-                      className="w-full bg-white border border-gray-300 text-gray-700 p-3 rounded-lg text-sm resize-none h-24 focus:outline-none focus:border-black transition-colors"
-                      placeholder="Instrucciones de la plantilla..."
-                    />
-                    <div className="flex justify-end gap-2">
-                      <button 
-                        onClick={() => setEditingTemplateId(null)}
-                        className="px-3 py-1.5 bg-gray-200 text-gray-700 text-xs font-bold rounded-lg hover:bg-gray-300 transition-colors flex items-center gap-1"
-                      >
-                        <X className="w-3.5 h-3.5" /> Cancelar
-                      </button>
-                      <button 
-                        onClick={() => handleSaveEdit(template)}
-                        disabled={!editNameText.trim() || !editPromptText.trim()}
-                        className="px-3 py-1.5 bg-black text-white text-xs font-bold rounded-lg disabled:opacity-50 hover:bg-gray-800 transition-colors flex items-center gap-1"
-                      >
-                        <Save className="w-3.5 h-3.5" /> Guardar
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <p className="text-xs text-gray-500 mb-1.5 font-bold uppercase tracking-widest">Instrucciones de la plantilla:</p>
-                    <p className="text-sm text-gray-700 italic">"{customTemplates.find(t => t.id === template)?.prompt}"</p>
-                    
-                    <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-all">
-                      <button 
-                        onClick={() => {
-                          const t = customTemplates.find(t => t.id === template);
-                          if (t) {
-                            setEditNameText(t.name);
-                            setEditPromptText(t.prompt);
-                            setEditingTemplateId(t.id);
-                          }
-                        }}
-                        className="p-1.5 bg-white border border-gray-200 rounded-lg text-gray-600 hover:bg-gray-50 hover:text-black shadow-sm transition-colors"
-                        title="Editar plantilla"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                      <button 
-                        onClick={() => handleDeleteTemplate(template)}
-                        className="p-1.5 bg-white border border-gray-200 rounded-lg text-red-500 hover:bg-red-50 hover:text-red-600 shadow-sm transition-colors"
-                        title="Eliminar plantilla"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
+            ) : (
+              <button
+                onClick={() => setIsSavingTemplate(true)}
+                className="flex items-center gap-2 text-xs font-bold text-gray-400 hover:text-padel-dark transition-colors mt-1"
+              >
+                <Plus className="w-3.5 h-3.5" /> Nueva plantilla personalizada
+              </button>
             )}
           </div>
 
-          {/* Action Button */}
-          <div className="space-y-3">
-            <button 
-              disabled={!file || isProcessing}
-              onClick={handleProcess}
-              className="w-full bg-black text-white font-bold py-4 rounded-xl shadow-lg hover:bg-gray-800 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-            >
-              {isProcessing && (
-                <svg className="animate-spin -ml-1 mr-2 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                </svg>
-              )}
-              {isProcessing ? "Escuchando y analizando..." : "Generar Informe"}
-            </button>
-            
-            {statusMessage && (
-              <p className={`text-sm text-center font-medium ${isError ? 'text-red-600' : (result ? 'text-green-600' : 'text-gray-500 animate-pulse')}`}>
-                {statusMessage}
-              </p>
-            )}
-          </div>
+          <button 
+            disabled={!file || isProcessing}
+            onClick={handleProcess}
+            className="w-full bg-padel-dark text-white font-extrabold py-4 rounded-xl shadow-lg disabled:opacity-50"
+          >
+            {isProcessing ? "Analizando audio con IA..." : "Generar Análisis Técnico"}
+          </button>
+          
+          {statusMessage && <p className="text-xs text-center font-bold tracking-wide">{statusMessage}</p>}
         </div>
 
-        {/* Results Section */}
         {result && (
-          <div className="w-full max-w-2xl mt-8 mb-20 bg-white border border-gray-200 rounded-3xl p-8 shadow-[0_8px_30px_rgb(0,0,0,0.04)] animate-in fade-in slide-in-from-bottom-4 duration-500">
-            <div className="flex items-center gap-2 mb-6 pb-4 border-b border-gray-100">
-              <CheckCircle2 className="w-5 h-5 text-green-500" />
-              <h3 className="text-lg font-bold">Tu Informe Generado</h3>
-            </div>
-            <div className="prose prose-neutral max-w-none">
-              <div className="whitespace-pre-wrap text-gray-700 leading-relaxed text-sm sm:text-base">
-                {result}
-              </div>
-            </div>
+          <div className="w-full max-w-2xl mt-10 p-8 bg-white border border-gray-200/80 rounded-3xl shadow-lg">
+            <MarkdownRenderer content={result} />
           </div>
         )}
       </main>
